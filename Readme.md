@@ -1,228 +1,317 @@
 # Dota 2 Dashboard
 
-Аналитический проект для сбора, хранения и визуализации статистики матчей Dota 2 на основе OpenDota API.
+Проект для сбора, хранения и анализа статистики матчей Dota 2. Данные загружаются из OpenDota API, сохраняются в PostgreSQL и анализируются с помощью SQL. Для визуализации используется Metabase.
 
-## О проекте
+## 1. Архитектура проекта
 
-Проект предназначен для анализа матчей Dota 2. Данные загружаются из OpenDota API с помощью Python, сохраняются в PostgreSQL и используются для построения аналитического дашборда в Metabase.
+Общая схема работы:
 
-В базе данных содержится 4900 матчей за период с 21.12.2026 по 27.12.2026 — по 700 матчей за каждый день.
+**OpenDota API → Python → PostgreSQL → SQL Views → Metabase**
 
-## Используемые технологии
+- **OpenDota API** — источник данных о героях и матчах.
+- **Python** — получение, обработка и загрузка данных.
+- **PostgreSQL 16** — хранение исходных и обработанных данных.
+- **RAW-слой** — сохранение ответов API в исходном JSON-формате.
+- **SQL Views** — подготовка аналитических данных.
+- **Metabase** — создание графиков и интерактивного дашборда.
+- **Docker Compose** — запуск PostgreSQL и Metabase.
 
-- Python — получение и обработка данных.
-- OpenDota API — источник данных о матчах и героях.
-- PostgreSQL 16 — хранение данных.
-- Docker Compose — запуск PostgreSQL.
-- Metabase — визуализация и анализ данных.
-- SQL — создание таблиц, представлений и аналитических запросов.
-- Git и GitHub — хранение исходного кода проекта.
+## 2. Используемые технологии
 
-## Архитектура проекта
+| Технология | Назначение |
+|---|---|
+| Python | Загрузка и обработка данных |
+| OpenDota API | Получение статистики матчей |
+| PostgreSQL 16 | Хранение данных |
+| SQL | Создание таблиц и аналитических представлений |
+| Docker | Запуск контейнеров |
+| Docker Compose | Управление сервисами |
+| Metabase | Визуализация данных |
+| Git и GitHub | Хранение исходного кода |
 
-Работа проекта состоит из нескольких этапов:
-
-1. Python отправляет запросы к OpenDota API.
-2. Полученные данные проверяются и обрабатываются.
-3. Информация о матчах и героях сохраняется в PostgreSQL.
-4. В PostgreSQL формируются аналитические представления (Views).
-5. Metabase подключается к базе данных и отображает результаты в виде графиков.
-
-## Структура проекта
+## 3. Структура проекта
 
 ```text
 Dota2_dashboard/
 │
-├── sql/
-│   ├── schema.sql
-│   └── marts.sql
-│
 ├── src/
 │   ├── loader.py
+│   ├── rebuild_from_raw.py
 │   ├── check_api.py
 │   ├── check_db.py
 │   ├── check_pagination.py
 │   └── check_save_raw.py
 │
+├── sql/
+│   ├── schema.sql
+│   └── marts.sql
+│
+├── samples/
+│   └── raw_explorer_sample.json
+│
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
-└── requirements.txt
+├── requirements.txt
+└── Readme.md
 ```
 
-## Структура базы данных
+## 4. Требования
 
-В PostgreSQL используются четыре основные таблицы:
+Для запуска проекта необходимы:
 
-| Таблица | Назначение |
-|---|---|
-| `matches` | Информация о матчах |
-| `heroes` | Справочник героев |
-| `match_heroes` | Герои, участвовавшие в матчах, и их стороны |
-| `raw_api_responses` | Исходные ответы OpenDota API |
+- Windows 10/11 или другая совместимая операционная система.
+- Установленный Git.
+- Python 3.10 или новее.
+- Docker Desktop с Docker Compose.
+- Доступ к интернету для загрузки данных из OpenDota API.
 
-Для аналитики используются четыре представления:
+## 5. Установка проекта
 
-- `hero_statistics` — статистика героев, количество матчей, победы и винрейт.
-- `daily_match_duration` — количество матчей и средняя продолжительность по дням.
-- `team_winrate` — статистика побед Radiant и Dire.
-- `hero_winrate_by_duration` — винрейт героев в зависимости от продолжительности матча.
+### Шаг 1. Клонирование репозитория
 
-## Установка и запуск
+Откройте PowerShell и выполните:
 
-### 1. Клонирование репозитория
-
-```bash
+```powershell
 git clone https://github.com/Tribyna/Dota2_dashboard.git
 cd Dota2_dashboard
 ```
 
-### 2. Создание виртуального окружения
+### Шаг 2. Создание виртуального окружения
 
 ```powershell
 python -m venv .venv
 ```
 
-Активация в Windows PowerShell:
+Активация окружения:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 ```
 
-### 3. Установка зависимостей
+Если PowerShell блокирует активацию, можно разрешить её для текущего процесса:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+После этого повторите активацию.
+
+### Шаг 3. Установка библиотек
 
 ```powershell
 pip install -r requirements.txt
 ```
 
-### 4. Настройка переменных окружения
+### Шаг 4. Настройка переменных окружения
 
-Создать файл `.env` на основе примера:
+Создайте файл `.env` на основе примера:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Пример содержимого `.env`:
+Откройте `.env` и при необходимости измените параметры:
 
 ```env
 POSTGRES_DB=dota_warehouse
 POSTGRES_USER=dota_user
-POSTGRES_PASSWORD=your_password
+POSTGRES_PASSWORD=change_me
 POSTGRES_PORT=5432
 ```
 
-При необходимости можно изменить пароль на собственный.
+Вместо `change_me` рекомендуется установить собственный надёжный пароль.
 
-### 5. Запуск PostgreSQL
+Файл `.env` содержит настройки подключения и не должен загружаться в GitHub.
 
-Для запуска контейнера выполнить:
+### Шаг 5. Создание Docker Volumes
+
+Проект использует отдельные Docker Volumes для хранения данных PostgreSQL и Metabase.
+
+Перед первым запуском выполните:
+
+```powershell
+docker volume create dota2_dashboard_postgres_data
+docker volume create metabase_data
+```
+
+Если Volumes уже существуют, Docker сохранит имеющиеся данные.
+
+### Шаг 6. Запуск сервисов
+
+Убедитесь, что Docker Desktop запущен.
+
+Выполните:
 
 ```powershell
 docker compose up -d
 ```
 
-Проверить состояние контейнера:
+Проверить состояние контейнеров:
 
 ```powershell
 docker ps
 ```
 
-Данные PostgreSQL сохраняются в Docker Volume `postgres_data` (с префиксом имени проекта Compose).
+Должны работать два контейнера:
 
-### 6. Создание таблиц
+- `dota_postgres`
+- `dota_metabase`
 
-SQL-структура базы данных находится в файле `sql/schema.sql`.
+PostgreSQL должен пройти проверку готовности перед запуском Metabase.
 
-При первоначальной настройке выполнить его содержимое в базе `dota_warehouse`.
+## 6. Создание структуры базы данных
 
-### 7. Загрузка данных
+После запуска PostgreSQL необходимо создать таблицы.
 
-Для загрузки матчей за определённый период используется файл `src/loader.py`.
+Выполните из корневой папки проекта:
 
-Пример загрузки:
+```powershell
+Get-Content .\sql\schema.sql | docker exec -i dota_postgres psql -U dota_user -d dota_warehouse
+```
+
+В результате будут созданы основные таблицы:
+
+| Таблица | Назначение |
+|---|---|
+| `raw_api_responses` | Хранение исходных ответов API в JSONB |
+| `heroes` | Информация о героях |
+| `matches` | Основная информация о матчах |
+| `match_heroes` | Информация об участии героев в матчах |
+
+## 7. Загрузка данных
+
+Для получения данных используется скрипт `src/loader.py`.
+
+Загрузка героев и матчей выполняется автоматически при запуске скрипта.
+
+Для загрузки матчей за период с 21 по 27 декабря 2026 года с целевым количеством 700 матчей в день выполните:
 
 ```powershell
 python src/loader.py --start-date 2026-12-21 --end-date 2026-12-27 --target-per-day 700
 ```
 
-Для загрузки одного дня:
+Скрипт выполняет следующие действия:
+
+1. Получает информацию о героях из OpenDota API.
+2. Сохраняет исходный ответ API в RAW-слой.
+3. Загружает и обрабатывает данные о матчах.
+4. Сохраняет исходные ответы API.
+5. Записывает обработанные данные в PostgreSQL.
+
+В результате первоначальной загрузки в базе данных находится около 4900 матчей.
+
+Фактическое количество загруженных записей может отличаться в зависимости от доступности данных API.
+
+## 8. Создание аналитических представлений
+
+После загрузки данных необходимо создать SQL-представления.
+
+Выполните:
 
 ```powershell
-python src/loader.py --date 2026-12-27 --target-per-day 700
+Get-Content .\sql\marts.sql | docker exec -i dota_postgres psql -U dota_user -d dota_warehouse
 ```
 
-Загрузчик получает данные из OpenDota Explorer, проверяет их и сохраняет в PostgreSQL.
+Создаются четыре аналитических представления:
 
-### 8. Создание аналитических представлений
+| Представление | Назначение |
+|---|---|
+| `hero_statistics` | Статистика героев и их винрейт |
+| `daily_match_duration` | Количество и средняя длительность матчей по дням |
+| `team_winrate` | Сравнение побед Radiant и Dire |
+| `hero_winrate_by_duration` | Винрейт героев в зависимости от длительности матча |
 
-SQL-запросы для создания представлений находятся в `sql/marts.sql`.
+## 9. Проверка данных
 
-Их необходимо выполнить в базе данных после создания таблиц и загрузки данных.
-
-### 9. Запуск Metabase
-
-Для запуска Metabase используется Docker:
+Для проверки количества записей в основных таблицах выполните:
 
 ```powershell
-docker run -d --name dota_metabase -p 3000:3000 -v metabase_data:/metabase-data -e MB_DB_FILE=/metabase-data/metabase.db metabase/metabase:latest
+docker exec -it dota_postgres psql -U dota_user -d dota_warehouse -c "SELECT 'heroes' AS table_name, COUNT(*) FROM heroes UNION ALL SELECT 'matches', COUNT(*) FROM matches UNION ALL SELECT 'match_heroes', COUNT(*) FROM match_heroes UNION ALL SELECT 'raw_api_responses', COUNT(*) FROM raw_api_responses;"
 ```
 
-После запуска открыть в браузере:
+Для проверки аналитических представлений:
 
-http://localhost:3000
+```powershell
+docker exec -it dota_postgres psql -U dota_user -d dota_warehouse -c "SELECT 'hero_statistics' AS view_name, COUNT(*) AS rows_count FROM hero_statistics UNION ALL SELECT 'daily_match_duration', COUNT(*) FROM daily_match_duration UNION ALL SELECT 'hero_winrate_by_duration', COUNT(*) FROM hero_winrate_by_duration UNION ALL SELECT 'team_winrate', COUNT(*) FROM team_winrate;"
+```
 
-В Metabase необходимо добавить подключение к PostgreSQL:
+## 10. Восстановление данных из RAW
 
-- Host: `host.docker.internal`
-- Port: `5432`
-- Database name: `dota_warehouse`
-- Username: `dota_user`
-- Password: пароль из `.env`
+В проекте предусмотрен механизм восстановления обработанных данных из сохранённых ответов API.
 
-## Аналитический дашборд
+Исходные ответы находятся в таблице `raw_api_responses` и хранятся в формате JSONB.
 
-В Metabase создан дашборд **Dota 2 Dashboard**, состоящий из пяти визуализаций.
+Для восстановления данных выполните:
 
-### 1. Hero Popularity
+```powershell
+python src/rebuild_from_raw.py
+```
 
-Показывает популярность героев по количеству матчей. В графике отображаются герои, встретившиеся не менее 30 раз.
+Скрипт использует сохранённые RAW-ответы для повторного заполнения нормализованных таблиц.
 
-### 2. Hero Winrate
+Для полной очистки нормализованных таблиц перед восстановлением предусмотрен параметр:
 
-Отображает процент побед героев на основе сыгранных матчей.
+```powershell
+python src/rebuild_from_raw.py --replace
+```
 
-### 3. Team Winrate
+**Важно:**
 
-Сравнивает показатели Radiant и Dire, включая количество побед и процент побед.
+- RAW-данные при восстановлении сохраняются.
+- Восстановление возможно только при наличии соответствующих записей в `raw_api_responses`.
+- Файл `samples/raw_explorer_sample.json` содержит пример ответа API и не является полной резервной копией базы данных.
+- Для восстановления на другом компьютере необходимо предварительно перенести RAW-данные или резервную копию базы данных.
 
-### 4. Daily Match Duration
+## 11. Работа с Metabase
 
-Показывает среднюю продолжительность матчей по дням.
+После запуска Docker Compose Metabase доступен в браузере:
 
-### 5. Hero Winrate by Match Duration
+[http://localhost:3000](http://localhost:3000)
 
-Отображает винрейт выбранного героя в зависимости от продолжительности матча:
+При первоначальной настройке необходимо создать подключение к PostgreSQL.
 
-- До 30 минут.
-- От 30 до 45 минут.
-- Более 45 минут.
+Параметры подключения:
 
-### Фильтры дашборда
+| Поле | Значение |
+|---|---|
+| Database type | PostgreSQL |
+| Host | `postgres` |
+| Port | `5432` |
+| Database name | `dota_warehouse` |
+| Username | `dota_user` |
+| Password | Значение `POSTGRES_PASSWORD` из `.env` |
 
-В дашборде предусмотрены фильтры:
+После подключения можно использовать аналитические представления для создания графиков и дашбордов.
 
-- **Дата** — позволяет выбирать период анализа матчей.
-- **Герой** — позволяет выбрать конкретного героя для анализа винрейта по продолжительности матча.
+## 12. Хранение данных
 
-## Хранение данных
+Для сохранения данных между перезапусками используются Docker Volumes:
 
-PostgreSQL работает в Docker-контейнере, а данные базы сохраняются в отдельном Docker Volume.
+- `dota2_dashboard_postgres_data` — данные PostgreSQL.
+- `metabase_data` — настройки и данные Metabase.
 
-Это позволяет сохранить информацию при остановке или пересоздании контейнера.
+Обычный перезапуск контейнеров не удаляет содержимое Volumes.
 
-Настройки подключения и пароли хранятся в `.env`, который исключён из Git с помощью `.gitignore`.
+**Важно:** не используйте `docker compose down -v` и не удаляйте используемые Volumes, если хотите сохранить данные базы и настройки Metabase.
 
-## Автор
+## 13. Основные команды
 
-GitHub: https://github.com/Tribyna
+| Команда | Назначение |
+|---|---|
+| `docker compose up -d` | Запуск сервисов |
+| `docker compose stop` | Остановка сервисов |
+| `docker compose start` | Повторный запуск остановленных сервисов |
+| `docker compose ps` | Проверка состояния сервисов |
+| `docker compose logs` | Просмотр журналов |
+| `docker compose down` | Остановка и удаление контейнеров и сети Compose |
+| `python src/loader.py --help` | Справка по загрузчику |
+| `python src/rebuild_from_raw.py --help` | Справка по восстановлению |
+
+## 14. Репозиторий
+
+Исходный код проекта доступен на GitHub:
+
+https://github.com/Tribyna/Dota2_dashboard
+
+Проект демонстрирует получение данных из внешнего API, их загрузку и хранение в PostgreSQL, использование RAW-слоя для восстановления данных и создание аналитических представлений для дальнейшей визуализации в Metabase.
