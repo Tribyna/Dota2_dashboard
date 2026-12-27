@@ -303,12 +303,16 @@ def load_matches(target_matches=TARGET_MATCHES):
     print(f"Матчей уже находится в базе: {current_count}")
     print(f"Целевое количество: {target_matches}")
 
+    if current_count >= target_matches:
+        print("Целевое количество уже достигнуто. Загрузка не требуется.")
+        return
+
     less_than_match_id = None
     added_total = 0
     rejected_total = 0
     page_number = 0
 
-    while True:
+    while current_count < target_matches:
         params = {"limit": PAGE_SIZE}
 
         if less_than_match_id is not None:
@@ -350,6 +354,9 @@ def load_matches(target_matches=TARGET_MATCHES):
             save_raw(conn, "/publicMatches", matches)
 
             for match in matches:
+                if current_count + page_added >= target_matches:
+                    break
+
                 if not is_valid_match(match, hero_ids):
                     page_rejected += 1
                     continue
@@ -369,12 +376,9 @@ def load_matches(target_matches=TARGET_MATCHES):
             f"в базе {current_count}"
         )
 
-        if current_count >= target_matches and page_added == 0:
-            print("Новых матчей в полученной странице нет.")
+        if current_count >= target_matches:
+            print("Целевое количество матчей достигнуто.")
             break
-
-        if current_count >= target_matches and page_added > 0:
-            print("Целевое количество достигнуто, проверяем следующую страницу.")
 
         if len(matches) < PAGE_SIZE:
             print("Получена последняя доступная страница.")
