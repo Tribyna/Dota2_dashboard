@@ -1,0 +1,367 @@
+{
+    "name": "Dota 2 Dashboard",
+    "description": null,
+    "width": "full",
+    "auto_apply_filters": true,
+    "parameters": [
+        {
+            "name": "Дата",
+            "type": "date/all-options",
+            "sectionId": "date",
+            "slug": "%D0%B4%D0%B0%D1%82%D0%B0",
+            "id": "18fa7d29",
+            "required": false
+        },
+        {
+            "name": "Герой",
+            "type": "string/=",
+            "sectionId": "string",
+            "slug": "%D0%B3%D0%B5%D1%80%D0%BE%D0%B9",
+            "id": "b4999a52",
+            "isMultiSelect": false
+        }
+    ],
+    "dashcards": [
+        {
+            "name": "Hero Popularity",
+            "display": "table",
+            "dataset_query": {
+                "database": 2,
+                "lib/type": "mbql/query",
+                "stages": [
+                    {
+                        "native": "SELECT\n    h.localized_name AS hero,\n    COUNT(*) AS matches_played,\n    COUNT(*) FILTER (\n        WHERE\n            (mh.side = 'radiant' AND m.radiant_win = TRUE)\n            OR\n            (mh.side = 'dire' AND m.radiant_win = FALSE)\n    ) AS wins,\n    ROUND(\n        100.0 * COUNT(*) FILTER (\n            WHERE\n                (mh.side = 'radiant' AND m.radiant_win = TRUE)\n                OR\n                (mh.side = 'dire' AND m.radiant_win = FALSE)\n        ) / COUNT(*),\n        2\n    ) AS winrate\nFROM match_heroes mh\nJOIN matches m ON m.match_id = mh.match_id\nJOIN heroes h ON h.hero_id = mh.hero_id\nWHERE 1=1\n[[AND {{date_filter}}]]\nGROUP BY h.localized_name\nHAVING COUNT(*) >= 30\nORDER BY matches_played DESC\nLIMIT 30;",
+                        "lib/type": "mbql.stage/native",
+                        "template-tags": [
+                            {
+                                "field-id": 92,
+                                "widget-type": "date/month-year",
+                                "name": "date_filter",
+                                "display-name": "Date Filter",
+                                "id": "ff49e540-cc59-4785-9f62-7aebaff522a8",
+                                "type": "dimension",
+                                "alias": "m.start_time"
+                            }
+                        ]
+                    }
+                ]
+            },
+            "visualization_settings": {
+                "visualization": {
+                    "display": "bar",
+                    "columnValuesMapping": {
+                        "COLUMN_1": [
+                            {
+                                "sourceId": "card:48",
+                                "originalName": "hero",
+                                "name": "COLUMN_1"
+                            }
+                        ],
+                        "COLUMN_2": [
+                            {
+                                "sourceId": "card:48",
+                                "originalName": "matches_played",
+                                "name": "COLUMN_2"
+                            }
+                        ]
+                    },
+                    "settings": {
+                        "table.pivot": false,
+                        "table.cell_column": "matches_played",
+                        "graph.dimensions": [
+                            "COLUMN_1"
+                        ],
+                        "graph.metrics": [
+                            "COLUMN_2"
+                        ]
+                    }
+                }
+            },
+            "parameter_mappings": [
+                {
+                    "parameter_id": "18fa7d29",
+                    "card_id": 48,
+                    "target": [
+                        "dimension",
+                        [
+                            "template-tag",
+                            "date_filter"
+                        ],
+                        {
+                            "stage-number": 0
+                        }
+                    ]
+                }
+            ],
+            "row": 8,
+            "col": 0,
+            "size_x": 24,
+            "size_y": 9
+        },
+        {
+            "name": "Hero Winrate",
+            "display": "bar",
+            "dataset_query": {
+                "database": 2,
+                "lib/type": "mbql/query",
+                "stages": [
+                    {
+                        "lib/type": "mbql.stage/native",
+                        "native": "SELECT\n    h.localized_name AS hero,\n    ROUND(\n        COUNT(*) FILTER (\n            WHERE\n                (mh.side = 'radiant' AND m.radiant_win = TRUE)\n                OR\n                (mh.side = 'dire' AND m.radiant_win = FALSE)\n        ) * 100.0 / COUNT(*),\n        2\n    ) AS winrate\nFROM match_heroes mh\nJOIN matches m ON m.match_id = mh.match_id\nJOIN heroes h ON h.hero_id = mh.hero_id\nWHERE 1=1\n[[AND {{date_filter}}]]\nGROUP BY h.localized_name\nHAVING COUNT(*) >= 30\nORDER BY winrate DESC\nLIMIT 30;",
+                        "template-tags": [
+                            {
+                                "type": "dimension",
+                                "widget-type": "date/month-year",
+                                "field-id": 92,
+                                "name": "date_filter",
+                                "display-name": "Date Filter",
+                                "id": "bb4a26ff-fb6a-4773-ab89-64025e4bec15",
+                                "alias": "m.start_time"
+                            }
+                        ]
+                    }
+                ]
+            },
+            "visualization_settings": {},
+            "parameter_mappings": [
+                {
+                    "parameter_id": "18fa7d29",
+                    "card_id": 49,
+                    "target": [
+                        "dimension",
+                        [
+                            "template-tag",
+                            "date_filter"
+                        ],
+                        {
+                            "stage-number": 0
+                        }
+                    ]
+                }
+            ],
+            "row": 17,
+            "col": 0,
+            "size_x": 24,
+            "size_y": 6
+        },
+        {
+            "name": "Team Winrate",
+            "display": "pie",
+            "dataset_query": {
+                "database": 2,
+                "lib/type": "mbql/query",
+                "stages": [
+                    {
+                        "lib/type": "mbql.stage/native",
+                        "native": "SELECT\n    team,\n    SUM(matches_played) AS matches_played,\n    SUM(wins) AS wins,\n    ROUND(\n        100.0 * SUM(wins) / NULLIF(SUM(matches_played), 0),\n        2\n    ) AS winrate\nFROM team_winrate\nWHERE 1 = 1\n[[AND {{match_date}}]]\nGROUP BY team\nORDER BY team;",
+                        "template-tags": [
+                            {
+                                "widget-type": "date/all-options",
+                                "name": "match_date",
+                                "field-id": 132,
+                                "display-name": "Match Date",
+                                "id": "75a2427b-2f22-46b5-ac2b-69015fb33cb7",
+                                "type": "dimension",
+                                "default": null,
+                                "alias": "team_winrate.match_date"
+                            }
+                        ]
+                    }
+                ]
+            },
+            "visualization_settings": {},
+            "parameter_mappings": [
+                {
+                    "parameter_id": "18fa7d29",
+                    "card_id": 50,
+                    "target": [
+                        "dimension",
+                        [
+                            "template-tag",
+                            "match_date"
+                        ],
+                        {
+                            "stage-number": 0
+                        }
+                    ]
+                }
+            ],
+            "row": 0,
+            "col": 12,
+            "size_x": 12,
+            "size_y": 8
+        },
+        {
+            "name": "Hero Winrate by Match Duration",
+            "display": "bar",
+            "dataset_query": {
+                "database": 2,
+                "lib/type": "mbql/query",
+                "stages": [
+                    {
+                        "native": "SELECT\n    h.localized_name AS hero,\n    CASE\n        WHEN m.duration < 1800 THEN 'Short (<30 min)'\n        WHEN m.duration <= 2700 THEN 'Medium (30-45 min)'\n        ELSE 'Long (>45 min)'\n    END AS match_duration,\n    COUNT(*) AS matches_played,\n    ROUND(\n        COUNT(*) FILTER (\n            WHERE\n                (mh.side = 'radiant' AND m.radiant_win = TRUE)\n                OR\n                (mh.side = 'dire' AND m.radiant_win = FALSE)\n        ) * 100.0 / COUNT(*),\n        2\n    ) AS winrate\nFROM match_heroes mh\nJOIN matches m ON m.match_id = mh.match_id\nJOIN heroes h ON h.hero_id = mh.hero_id\nWHERE 1=1\n[[AND {{date_filter}}]]\n[[AND {{hero_filter}}]]\nGROUP BY\n    h.localized_name,\n    match_duration\nHAVING COUNT(*) >= 10\nORDER BY\n    h.localized_name,\n    match_duration;",
+                        "lib/type": "mbql.stage/native",
+                        "template-tags": [
+                            {
+                                "display-name": "Date Filter",
+                                "field-id": 92,
+                                "id": "b9c1f345-004b-46d3-84c7-daf53f618e6e",
+                                "type": "dimension",
+                                "widget-type": "date/month-year",
+                                "name": "date_filter",
+                                "alias": "m.start_time"
+                            },
+                            {
+                                "widget-type": "string/contains",
+                                "default": [
+                                    "Anti-Mage"
+                                ],
+                                "name": "hero_filter",
+                                "type": "dimension",
+                                "alias": "h.localized_name",
+                                "id": "683d7fc5-51f5-4b88-a897-64b04eb3e8d4",
+                                "display-name": "Hero Filter",
+                                "options": {
+                                    "case-sensitive": false
+                                },
+                                "field-id": 87
+                            }
+                        ]
+                    }
+                ]
+            },
+            "visualization_settings": {},
+            "parameter_mappings": [
+                {
+                    "parameter_id": "18fa7d29",
+                    "card_id": 51,
+                    "target": [
+                        "dimension",
+                        [
+                            "template-tag",
+                            "date_filter"
+                        ],
+                        {
+                            "stage-number": 0
+                        }
+                    ]
+                },
+                {
+                    "parameter_id": "b4999a52",
+                    "card_id": 51,
+                    "target": [
+                        "dimension",
+                        [
+                            "template-tag",
+                            "hero_filter"
+                        ],
+                        {
+                            "stage-number": 0
+                        }
+                    ]
+                }
+            ],
+            "row": 3,
+            "col": 0,
+            "size_x": 12,
+            "size_y": 5
+        },
+        {
+            "name": "Daily Match Duration",
+            "display": "table",
+            "dataset_query": {
+                "database": 2,
+                "lib/type": "mbql/query",
+                "stages": [
+                    {
+                        "native": "SELECT\n    DATE(m.start_time) AS match_date,\n    ROUND(AVG(m.duration) / 60.0, 2) AS avg_duration_minutes\nFROM matches m\nWHERE 1 = 1\n[[AND {{date_filter}}]]\nGROUP BY DATE(m.start_time)\nORDER BY match_date;",
+                        "lib/type": "mbql.stage/native",
+                        "template-tags": [
+                            {
+                                "display-name": "Date Filter",
+                                "name": "date_filter",
+                                "field-id": 92,
+                                "id": "3f07226a-a730-41be-b969-48a9cdc6d496",
+                                "widget-type": "date/month-year",
+                                "type": "dimension",
+                                "alias": "m.start_time"
+                            }
+                        ]
+                    }
+                ]
+            },
+            "visualization_settings": {
+                "visualization": {
+                    "display": "area",
+                    "columnValuesMapping": {
+                        "COLUMN_1": [
+                            {
+                                "sourceId": "card:52",
+                                "originalName": "match_date",
+                                "name": "COLUMN_1"
+                            }
+                        ],
+                        "COLUMN_2": [
+                            {
+                                "sourceId": "card:52",
+                                "originalName": "avg_duration_minutes",
+                                "name": "COLUMN_2"
+                            }
+                        ]
+                    },
+                    "settings": {
+                        "table.pivot": false,
+                        "table.pivot_column": "match_date",
+                        "table.cell_column": "avg_duration_minutes",
+                        "graph.dimensions": [
+                            "COLUMN_1"
+                        ],
+                        "graph.metrics": [
+                            "COLUMN_2"
+                        ]
+                    }
+                }
+            },
+            "parameter_mappings": [
+                {
+                    "parameter_id": "18fa7d29",
+                    "card_id": 52,
+                    "target": [
+                        "dimension",
+                        [
+                            "template-tag",
+                            "date_filter"
+                        ],
+                        {
+                            "stage-number": 0
+                        }
+                    ]
+                }
+            ],
+            "row": 23,
+            "col": 0,
+            "size_x": 24,
+            "size_y": 8
+        },
+        {
+            "name": null,
+            "display": null,
+            "dataset_query": null,
+            "visualization_settings": {
+                "virtual_card": {
+                    "name": null,
+                    "display": "text",
+                    "visualization_settings": {},
+                    "archived": false,
+                    "dataset_query": {}
+                },
+                "text": "Для дашборда взял матчи с 21 декабря 2026 по 27 декабря 2026. Фильтр работает только в этом диапозоне."
+            },
+            "parameter_mappings": [],
+            "row": 0,
+            "col": 0,
+            "size_x": 12,
+            "size_y": 3
+        }
+    ]
+}

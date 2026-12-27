@@ -1,21 +1,27 @@
-# Переменные окружения
+```gitignore
+# Environment variables
 .env
 .env.*
+!.env.example
 
 # Python
 .venv/
 __pycache__/
 *.py[cod]
 
-# Логи
+# Logs
 *.log
 
-# Данные
+# Data
 data/
 
-# Системные файлы
+# System files
 .DS_Store
 Thumbs.db
 
-# Настройки редакторов
+# Editor settings
 .vscode/
+
+# Local backup
+backups/metabase_dashboard_backup.json
+```
