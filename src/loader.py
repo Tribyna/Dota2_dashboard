@@ -84,11 +84,25 @@ def request_json(url, params=None, max_retries=5):
 
 
 def load_heroes():
-    """Загрузка справочника героев."""
+    """Загрузка и сохранение справочника героев."""
 
     heroes = request_json(HEROES_URL)
 
     with get_connection() as conn:
+
+        # Сохраняем исходный ответ API в raw.
+        conn.execute(
+            """
+            INSERT INTO raw_api_responses (
+                endpoint,
+                response_data
+            )
+            VALUES (%s, %s)
+            """,
+            ("/heroes", Jsonb(heroes))
+        )
+
+        # Обновляем справочник героев.
         for hero in heroes:
             conn.execute(
                 """
