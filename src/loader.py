@@ -89,28 +89,21 @@ def load_heroes():
     heroes = request_json(HEROES_URL)
 
     with get_connection() as conn:
-
-        # Сохраняем исходный ответ API в raw.
         conn.execute(
             """
-            INSERT INTO raw_api_responses (
-                endpoint,
-                response_data
-            )
+            INSERT INTO raw_api_responses (endpoint, response_data)
             VALUES (%s, %s)
             """,
             ("/heroes", Jsonb(heroes))
         )
 
-        # Обновляем справочник героев.
         for hero in heroes:
             conn.execute(
                 """
                 INSERT INTO heroes (hero_id, localized_name)
                 VALUES (%s, %s)
                 ON CONFLICT (hero_id)
-                DO UPDATE SET
-                    localized_name = EXCLUDED.localized_name
+                DO UPDATE SET localized_name = EXCLUDED.localized_name
                 """,
                 (hero["id"], hero["localized_name"])
             )
