@@ -1,4 +1,4 @@
-```gitignore
+
 # Environment variables
 .env
 .env.*
@@ -24,4 +24,3 @@ Thumbs.db
 
 # Local backup
 backups/metabase_dashboard_backup.json
-```

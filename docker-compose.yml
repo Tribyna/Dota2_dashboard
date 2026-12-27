@@ -12,14 +12,54 @@ services:
       - "${POSTGRES_PORT}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  loader:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dota_loader
+    restart: "no"
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  marts:
+    image: postgres:16
+    container_name: dota_marts
+    restart: "no"
+    entrypoint:
+      - sh
+      - -c
+      - >
+        psql -v ON_ERROR_STOP=1
+        -h postgres
+        -U "$$POSTGRES_USER"
+        -d "$$POSTGRES_DB"
+        -f /sql/marts.sql
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+    volumes:
+      - ./sql/marts.sql:/sql/marts.sql:ro
+    depends_on:
+      loader:
+        condition: service_completed_successfully
 
   metabase:
-    image: metabase/metabase:latest
+    image: metabase/metabase:v0.66.3.3
     container_name: dota_metabase
     restart: unless-stopped
     ports:
@@ -29,14 +69,33 @@ services:
     environment:
       MB_DB_FILE: /metabase-data/metabase.db
     depends_on:
-      postgres:
-        condition: service_healthy
+      marts:
+        condition: service_completed_successfully
+
+  metabase_setup:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dota_metabase_setup
+    restart: "no"
+    command: ["python", "src/setup_metabase.py"]
+    env_file:
+      - .env
+    environment:
+      METABASE_URL: http://metabase:3000
+      METABASE_POSTGRES_HOST: postgres
+      METABASE_ENV_FILE: /app/.env
+    volumes:
+      - ./.env:/app/.env
+    depends_on:
+      marts:
+        condition: service_completed_successfully
+      metabase:
+        condition: service_started
 
 volumes:
   postgres_data:
-    external: true
     name: dota2_dashboard_postgres_data
 
   metabase_data:
-    external: true
     name: metabase_data

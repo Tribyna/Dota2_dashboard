@@ -5,7 +5,7 @@ import argparse
 import requests
 import psycopg
 
-from datetime import datetime, date, time as datetime_time, timezone
+from datetime import datetime, date, time as datetime_time, timezone, timedelta
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
 
@@ -23,8 +23,8 @@ def get_connection():
     """Подключение к PostgreSQL."""
 
     return psycopg.connect(
-        host="localhost",
-        port=os.getenv("POSTGRES_PORT"),
+        host=os.getenv("POSTGRES_HOST", "localhost"),
+        port=os.getenv("POSTGRES_PORT", "5432"),
         dbname=os.getenv("POSTGRES_DB"),
         user=os.getenv("POSTGRES_USER"),
         password=os.getenv("POSTGRES_PASSWORD")
@@ -59,10 +59,12 @@ def request_json(url, params=None, max_retries=5):
             if response.status_code == 400:
                 if "Query read timeout" in response.text:
                     wait_time = 2 ** (attempt + 1)
+
                     print(
                         f"Тайм-аут запроса. Повтор через "
                         f"{wait_time} сек."
                     )
+
                     time.sleep(wait_time)
                     continue
 
@@ -327,7 +329,9 @@ def load_matches_for_date(day, target_count=TARGET_PER_DAY):
     hero_ids = {row[0] for row in rows}
 
     if not hero_ids:
-        raise RuntimeError("Справочник героев пуст. Сначала загрузите героев.")
+        raise RuntimeError(
+            "Справочник героев пуст. Сначала загрузите героев."
+        )
 
     existing_count = count_matches_for_date(day)
 
@@ -432,7 +436,7 @@ def load_matches_for_period(start_date, end_date, target_per_day):
             target_count=target_per_day
         )
 
-        current += datetime.resolution * 0 + __import__("datetime").timedelta(days=1)
+        current += timedelta(days=1)
 
 
 if __name__ == "__main__":
