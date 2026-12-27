@@ -39,6 +39,8 @@ Dota2_dashboard/
 │   ├── rebuild_from_raw.py
 │   ├── check_api.py
 │   ├── check_db.py
+│   ├── check_explorer.py
+│   ├── check_explorer_batch.py
 │   ├── check_pagination.py
 │   └── check_save_raw.py
 │
