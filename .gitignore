@@ -1,26 +1,33 @@
 
-# Environment variables
+# Environment
 .env
 .env.*
 !.env.example
 
 # Python
 .venv/
+venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# Local data and databases
+data/
+*.db
+*.sqlite
+*.sqlite3
 
 # Logs
 *.log
 
-# Data
-data/
+# IDE
+.vscode/
+.idea/
 
-# System files
+# Operating system
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# Editor settings
-.vscode/
-
-# Local backup
+# Temporary Metabase backup
 backups/metabase_dashboard_backup.json

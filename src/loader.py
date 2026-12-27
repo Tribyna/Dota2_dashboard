@@ -5,22 +5,39 @@ import argparse
 import requests
 import psycopg
 
-from datetime import datetime, date, time as datetime_time, timezone, timedelta
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
 
 
 load_dotenv()
 
-
-API_URL = "https://api.opendota.com/api/explorer"
+PUBLIC_MATCHES_URL = "https://api.opendota.com/api/publicMatches"
 HEROES_URL = "https://api.opendota.com/api/heroes"
 
-TARGET_PER_DAY = 700
+TARGET_MATCHES = 4000
+PAGE_SIZE = 100
+REQUEST_INTERVAL = 1.1
+MAX_RETRIES = 5
+
+_last_request_time = 0
 
 
 def get_connection():
     """Подключение к PostgreSQL."""
+
+    required = (
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD"
+    )
+
+    missing = [name for name in required if not os.getenv(name)]
+
+    if missing:
+        raise RuntimeError(
+            "Не заданы переменные окружения: " + ", ".join(missing)
+        )
 
     return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
@@ -31,57 +48,72 @@ def get_connection():
     )
 
 
-def request_json(url, params=None, max_retries=5):
-    """Запрос к API с повторными попытками при ошибках."""
+def request_json(url, params=None):
+    """Запрос к OpenDota с паузой и повторными попытками."""
 
-    for attempt in range(max_retries):
+    global _last_request_time
+
+    for attempt in range(MAX_RETRIES):
+        elapsed = time.monotonic() - _last_request_time
+
+        if elapsed < REQUEST_INTERVAL:
+            time.sleep(REQUEST_INTERVAL - elapsed)
+
         try:
             response = requests.get(
                 url,
                 params=params,
-                timeout=90
+                timeout=60
             )
+
+            _last_request_time = time.monotonic()
 
             if response.status_code == 200:
                 return response.json()
 
             if response.status_code in (429, 500, 502, 503, 504):
-                wait_time = 2 ** (attempt + 1)
+                retry_after = response.headers.get("Retry-After")
+
+                if retry_after:
+                    try:
+                        wait_time = float(retry_after)
+                    except ValueError:
+                        wait_time = 2 ** (attempt + 1)
+                else:
+                    wait_time = 2 ** (attempt + 1)
 
                 print(
-                    f"Ошибка HTTP {response.status_code}. "
-                    f"Повтор через {wait_time} сек."
+                    f"HTTP {response.status_code}. "
+                    f"Повтор через {wait_time:.1f} сек."
                 )
 
                 time.sleep(wait_time)
                 continue
 
-            if response.status_code == 400:
-                if "Query read timeout" in response.text:
-                    wait_time = 2 ** (attempt + 1)
-
-                    print(
-                        f"Тайм-аут запроса. Повтор через "
-                        f"{wait_time} сек."
-                    )
-
-                    time.sleep(wait_time)
-                    continue
-
-                raise RuntimeError(
-                    f"Ошибка запроса Explorer: {response.text}"
-                )
-
             response.raise_for_status()
 
-        except requests.RequestException as error:
+        except (requests.RequestException, ValueError) as error:
             wait_time = 2 ** (attempt + 1)
 
-            print(f"Ошибка соединения: {error}")
+            print(f"Ошибка запроса: {error}")
+            print(f"Повтор через {wait_time} сек.")
+
             time.sleep(wait_time)
 
     raise RuntimeError(
-        "Не удалось получить данные после нескольких попыток."
+        "Не удалось получить ответ OpenDota после нескольких попыток."
+    )
+
+
+def save_raw(conn, endpoint, data):
+    """Сохранение исходного ответа API в RAW."""
+
+    conn.execute(
+        """
+        INSERT INTO raw_api_responses (endpoint, response_data)
+        VALUES (%s, %s)
+        """,
+        (endpoint, Jsonb(data))
     )
 
 
@@ -90,16 +122,22 @@ def load_heroes():
 
     heroes = request_json(HEROES_URL)
 
+    if not isinstance(heroes, list):
+        raise RuntimeError("OpenDota вернул неверный справочник героев.")
+
     with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO raw_api_responses (endpoint, response_data)
-            VALUES (%s, %s)
-            """,
-            ("/heroes", Jsonb(heroes))
-        )
+        save_raw(conn, "/heroes", heroes)
 
         for hero in heroes:
+            if not isinstance(hero, dict):
+                continue
+
+            hero_id = hero.get("id")
+            name = hero.get("localized_name")
+
+            if not isinstance(hero_id, int) or not isinstance(name, str):
+                continue
+
             conn.execute(
                 """
                 INSERT INTO heroes (hero_id, localized_name)
@@ -107,81 +145,28 @@ def load_heroes():
                 ON CONFLICT (hero_id)
                 DO UPDATE SET localized_name = EXCLUDED.localized_name
                 """,
-                (hero["id"], hero["localized_name"])
+                (hero_id, name)
             )
 
-    print(f"Загружено героев: {len(heroes)}")
+    print(f"Справочник героев обновлён: {len(heroes)} записей.")
 
 
-def get_date_bounds(day):
-    """Получение границ выбранного дня в UTC."""
+def get_hero_ids():
+    """Получение ID героев из PostgreSQL."""
 
-    selected_date = date.fromisoformat(day)
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT hero_id FROM heroes"
+        ).fetchall()
 
-    start = datetime.combine(
-        selected_date,
-        datetime_time.min,
-        tzinfo=timezone.utc
-    )
-
-    end = datetime.combine(
-        selected_date,
-        datetime_time.max,
-        tzinfo=timezone.utc
-    )
-
-    return int(start.timestamp()), int(end.timestamp()) + 1
-
-
-def get_matches_for_date(day, limit=700, offset=0):
-    """Получение матчей за определённую дату через Explorer."""
-
-    start_timestamp, end_timestamp = get_date_bounds(day)
-
-    sql = f"""
-        SELECT
-            match_id,
-            start_time,
-            duration,
-            radiant_win,
-            avg_rank_tier,
-            lobby_type,
-            game_mode,
-            radiant_team,
-            dire_team
-        FROM public_matches
-        WHERE start_time >= {start_timestamp}
-          AND start_time < {end_timestamp}
-          AND lobby_type = 7
-          AND game_mode = 22
-          AND duration > 0
-        LIMIT {int(limit)}
-        OFFSET {int(offset)}
-    """
-
-    result = request_json(
-        API_URL,
-        params={"sql": sql}
-    )
-
-    if isinstance(result, dict):
-        if result.get("err"):
-            raise RuntimeError(
-                f"Ошибка OpenDota Explorer: {result['err']}"
-            )
-
-        matches = result.get("rows", [])
-    else:
-        matches = result
-
-    if not isinstance(matches, list):
-        raise RuntimeError("API вернул данные в неожиданном формате.")
-
-    return matches, sql, result
+    return {row[0] for row in rows}
 
 
 def is_valid_match(match, hero_ids):
-    """Проверка соответствия матча нашим условиям."""
+    """Проверка матча перед нормализацией."""
+
+    if not isinstance(match, dict):
+        return False
 
     required_fields = (
         "match_id",
@@ -206,25 +191,28 @@ def is_valid_match(match, hero_ids):
     if not isinstance(match["duration"], int) or match["duration"] <= 0:
         return False
 
-    if match["lobby_type"] != 7 or match["game_mode"] != 22:
-        return False
-
     if not isinstance(match["radiant_win"], bool):
         return False
 
-    radiant_team = match["radiant_team"]
-    dire_team = match["dire_team"]
-
-    if not isinstance(radiant_team, list):
+    if match["lobby_type"] != 7 or match["game_mode"] != 22:
         return False
 
-    if not isinstance(dire_team, list):
+    radiant = match["radiant_team"]
+    dire = match["dire_team"]
+
+    if not isinstance(radiant, list) or not isinstance(dire, list):
         return False
 
-    if len(radiant_team) != 5 or len(dire_team) != 5:
+    if len(radiant) != 5 or len(dire) != 5:
         return False
 
-    for hero_id in radiant_team + dire_team:
+    if len(set(radiant)) != 5 or len(set(dire)) != 5:
+        return False
+
+    if set(radiant) & set(dire):
+        return False
+
+    for hero_id in radiant + dire:
         if not isinstance(hero_id, int) or hero_id not in hero_ids:
             return False
 
@@ -232,7 +220,7 @@ def is_valid_match(match, hero_ids):
 
 
 def save_match(conn, match):
-    """Сохранение матча и его героев."""
+    """Сохранение матча и десяти героев."""
 
     match_id = match["match_id"]
 
@@ -241,7 +229,7 @@ def save_match(conn, match):
         tz=timezone.utc
     ).replace(tzinfo=None)
 
-    result = conn.execute(
+    inserted = conn.execute(
         """
         INSERT INTO matches (
             match_id,
@@ -263,7 +251,7 @@ def save_match(conn, match):
         )
     ).fetchone()
 
-    if result is None:
+    if inserted is None:
         return False
 
     for hero_id in match["radiant_team"]:
@@ -289,196 +277,140 @@ def save_match(conn, match):
     return True
 
 
-def count_matches_for_date(day):
-    """Подсчёт уже загруженных матчей за выбранную дату."""
-
-    start_timestamp, end_timestamp = get_date_bounds(day)
-
-    start_time = datetime.fromtimestamp(
-        start_timestamp,
-        tz=timezone.utc
-    ).replace(tzinfo=None)
-
-    end_time = datetime.fromtimestamp(
-        end_timestamp,
-        tz=timezone.utc
-    ).replace(tzinfo=None)
+def count_matches():
+    """Количество матчей в основной таблице."""
 
     with get_connection() as conn:
         result = conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM matches
-            WHERE start_time >= %s
-              AND start_time < %s
-            """,
-            (start_time, end_time)
+            "SELECT COUNT(*) FROM matches"
         ).fetchone()
 
     return result[0]
 
 
-def load_matches_for_date(day, target_count=TARGET_PER_DAY):
-    """Загрузка заданного количества матчей за один день."""
+def load_matches(target_matches=TARGET_MATCHES):
+    """Загрузка матчей с пагинацией по match_id."""
 
-    with get_connection() as conn:
-        rows = conn.execute(
-            "SELECT hero_id FROM heroes"
-        ).fetchall()
-
-    hero_ids = {row[0] for row in rows}
+    hero_ids = get_hero_ids()
 
     if not hero_ids:
         raise RuntimeError(
             "Справочник героев пуст. Сначала загрузите героев."
         )
 
-    existing_count = count_matches_for_date(day)
+    current_count = count_matches()
 
-    if existing_count >= target_count:
-        print(
-            f"{day}: уже есть {existing_count} матчей. "
-            "Дополнительная загрузка не требуется."
-        )
-        return
+    print(f"Матчей уже находится в базе: {current_count}")
+    print(f"Целевое количество: {target_matches}")
 
-    loaded_count = 0
-    rejected_count = 0
-    offset = existing_count
+    less_than_match_id = None
+    added_total = 0
+    rejected_total = 0
+    page_number = 0
 
-    print(f"\nЗагрузка матчей за {day}")
+    while True:
+        params = {"limit": PAGE_SIZE}
 
-    while existing_count + loaded_count < target_count:
+        if less_than_match_id is not None:
+            params["less_than_match_id"] = less_than_match_id
 
-        remaining = target_count - existing_count - loaded_count
-        batch_limit = min(700, remaining)
-
-        matches, sql, raw_response = get_matches_for_date(
-            day,
-            limit=batch_limit,
-            offset=offset
+        matches = request_json(
+            PUBLIC_MATCHES_URL,
+            params=params
         )
 
-        if not matches:
-            print("API больше не вернул матчи за эту дату.")
-            break
-
-        with get_connection() as conn:
-
-            # Сохраняем исходный ответ API.
-            conn.execute(
-                """
-                INSERT INTO raw_api_responses (
-                    endpoint,
-                    response_data
-                )
-                VALUES (%s, %s)
-                """,
-                (
-                    "/explorer",
-                    Jsonb({
-                        "date": day,
-                        "sql": sql,
-                        "response": raw_response
-                    })
-                )
+        if not isinstance(matches, list):
+            raise RuntimeError(
+                "OpenDota вернул неверный формат списка матчей."
             )
 
-            for match in matches:
+        if not matches:
+            print("OpenDota больше не вернул матчи.")
+            break
 
+        page_number += 1
+
+        match_ids = [
+            match.get("match_id")
+            for match in matches
+            if isinstance(match, dict)
+            and isinstance(match.get("match_id"), int)
+        ]
+
+        if not match_ids:
+            print("В ответе отсутствуют корректные ID матчей.")
+            break
+
+        next_cursor = min(match_ids)
+
+        page_added = 0
+        page_rejected = 0
+
+        with get_connection() as conn:
+            save_raw(conn, "/publicMatches", matches)
+
+            for match in matches:
                 if not is_valid_match(match, hero_ids):
-                    rejected_count += 1
+                    page_rejected += 1
                     continue
 
                 if save_match(conn, match):
-                    loaded_count += 1
+                    page_added += 1
 
-                if existing_count + loaded_count >= target_count:
-                    break
-
-        offset += len(matches)
+        added_total += page_added
+        rejected_total += page_rejected
+        current_count = count_matches()
 
         print(
-            f"{day} | "
-            f"Уже было: {existing_count} | "
-            f"Добавлено: {loaded_count} | "
-            f"Отклонено: {rejected_count} | "
-            f"Цель: {target_count}"
+            f"Страница {page_number}: "
+            f"получено {len(matches)}, "
+            f"добавлено {page_added}, "
+            f"отклонено {page_rejected}, "
+            f"в базе {current_count}"
         )
 
-        if len(matches) < batch_limit:
+        if current_count >= target_matches and page_added == 0:
+            print("Новых матчей в полученной странице нет.")
             break
 
-        time.sleep(1)
+        if current_count >= target_matches and page_added > 0:
+            print("Целевое количество достигнуто, проверяем следующую страницу.")
 
-    final_count = count_matches_for_date(day)
+        if len(matches) < PAGE_SIZE:
+            print("Получена последняя доступная страница.")
+            break
 
-    print(
-        f"Завершено за {day}. "
-        f"Всего матчей за день в БД: {final_count}"
-    )
+        if next_cursor >= max(match_ids):
+            break
 
+        less_than_match_id = next_cursor
 
-def load_matches_for_period(start_date, end_date, target_per_day):
-    """Загрузка матчей за каждый день выбранного периода."""
-
-    start = date.fromisoformat(start_date)
-    end = date.fromisoformat(end_date)
-
-    if end < start:
-        raise ValueError("Конечная дата не может быть раньше начальной.")
-
-    current = start
-
-    while current <= end:
-        load_matches_for_date(
-            current.isoformat(),
-            target_count=target_per_day
-        )
-
-        current += timedelta(days=1)
+    print("\nЗагрузка завершена.")
+    print(f"Добавлено за запуск: {added_total}")
+    print(f"Отклонено записей: {rejected_total}")
+    print(f"Всего матчей в базе: {count_matches()}")
 
 
-if __name__ == "__main__":
-
+def main():
     parser = argparse.ArgumentParser(
-        description="Загрузка матчей Dota 2 из OpenDota Explorer"
+        description="Загрузка матчей Dota 2 из OpenDota API"
     )
-
-    parser.add_argument("--date", help="Загрузить один день: YYYY-MM-DD")
-    parser.add_argument("--start-date", help="Начало периода: YYYY-MM-DD")
-    parser.add_argument("--end-date", help="Конец периода: YYYY-MM-DD")
 
     parser.add_argument(
-        "--target-per-day",
+        "--target-matches",
         type=int,
-        default=TARGET_PER_DAY,
-        help="Количество матчей за день"
+        default=TARGET_MATCHES,
+        help="Целевое общее количество матчей в базе"
     )
 
     args = parser.parse_args()
 
-    if args.target_per_day <= 0:
-        parser.error("--target-per-day должен быть больше нуля")
+    if args.target_matches <= 0:
+        parser.error("--target-matches должен быть больше нуля")
 
-    if args.date and (args.start_date or args.end_date):
-        parser.error("Укажите либо --date, либо период.")
+    load_heroes()
+    load_matches(args.target_matches)
 
-    if args.date:
-        load_heroes()
-        load_matches_for_date(args.date, args.target_per_day)
 
-    elif args.start_date and args.end_date:
-        load_heroes()
-        load_matches_for_period(
-            args.start_date,
-            args.end_date,
-            args.target_per_day
-        )
-
-    else:
-        parser.error(
-            "Укажите --date или одновременно --start-date и --end-date."
-        )
-
-    print("\nЗагрузка завершена.")
+if __name__ == "__main__":
+    main()

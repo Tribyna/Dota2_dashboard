@@ -1,15 +1,12 @@
 
--- Удаляем старые представления, чтобы изменить структуру их столбцов.
-DROP VIEW IF EXISTS hero_statistics;
-DROP VIEW IF EXISTS daily_match_duration;
-DROP VIEW IF EXISTS team_winrate;
+-- Удаляем старые представления.
 DROP VIEW IF EXISTS hero_winrate_by_duration;
+DROP VIEW IF EXISTS team_winrate;
+DROP VIEW IF EXISTS daily_match_duration;
+DROP VIEW IF EXISTS hero_statistics;
 
 
 -- 1. Статистика героев по дням.
--- Винрейт и популярность за выбранный период
--- рассчитываются в Metabase через сумму побед и матчей.
-
 CREATE VIEW hero_statistics AS
 SELECT
     DATE(m.start_time) AS match_date,
@@ -22,29 +19,27 @@ SELECT
             OR
             (mh.side = 'dire' AND m.radiant_win = FALSE)
     ) AS wins,
-    daily.total_matches
+    ROUND(
+        100.0 * COUNT(*) FILTER (
+            WHERE
+                (mh.side = 'radiant' AND m.radiant_win = TRUE)
+                OR
+                (mh.side = 'dire' AND m.radiant_win = FALSE)
+        ) / NULLIF(COUNT(*), 0),
+        2
+    ) AS winrate
 FROM match_heroes mh
 JOIN matches m
-    ON mh.match_id = m.match_id
+    ON m.match_id = mh.match_id
 JOIN heroes h
-    ON mh.hero_id = h.hero_id
-JOIN (
-    SELECT
-        DATE(start_time) AS match_date,
-        COUNT(*) AS total_matches
-    FROM matches
-    GROUP BY DATE(start_time)
-) daily
-    ON daily.match_date = DATE(m.start_time)
+    ON h.hero_id = mh.hero_id
 GROUP BY
     DATE(m.start_time),
     h.hero_id,
-    h.localized_name,
-    daily.total_matches;
+    h.localized_name;
 
 
 -- 2. Средняя длительность матчей по дням.
-
 CREATE VIEW daily_match_duration AS
 SELECT
     DATE(start_time) AS match_date,
@@ -54,8 +49,7 @@ FROM matches
 GROUP BY DATE(start_time);
 
 
--- 3. Победы Radiant и Dire по дням.
-
+-- 3. Количество матчей и винрейт Radiant и Dire по дням.
 CREATE VIEW team_winrate AS
 SELECT
     DATE(start_time) AS match_date,
@@ -63,7 +57,13 @@ SELECT
     COUNT(*) AS matches_played,
     COUNT(*) FILTER (
         WHERE radiant_win = TRUE
-    ) AS wins
+    ) AS wins,
+    ROUND(
+        100.0 * COUNT(*) FILTER (
+            WHERE radiant_win = TRUE
+        ) / NULLIF(COUNT(*), 0),
+        2
+    ) AS winrate
 FROM matches
 GROUP BY DATE(start_time)
 
@@ -75,16 +75,22 @@ SELECT
     COUNT(*) AS matches_played,
     COUNT(*) FILTER (
         WHERE radiant_win = FALSE
-    ) AS wins
+    ) AS wins,
+    ROUND(
+        100.0 * COUNT(*) FILTER (
+            WHERE radiant_win = FALSE
+        ) / NULLIF(COUNT(*), 0),
+        2
+    ) AS winrate
 FROM matches
 GROUP BY DATE(start_time);
 
 
--- 4. Винрейт героев по длительности матчей и дням.
-
+-- 4. Винрейт героев в зависимости от длительности матча.
 CREATE VIEW hero_winrate_by_duration AS
 SELECT
     DATE(m.start_time) AS match_date,
+    h.hero_id,
     h.localized_name AS hero,
     CASE
         WHEN m.duration < 1800 THEN 'До 30 минут'
@@ -97,7 +103,16 @@ SELECT
             (mh.side = 'radiant' AND m.radiant_win = TRUE)
             OR
             (mh.side = 'dire' AND m.radiant_win = FALSE)
-    ) AS wins
+    ) AS wins,
+    ROUND(
+        100.0 * COUNT(*) FILTER (
+            WHERE
+                (mh.side = 'radiant' AND m.radiant_win = TRUE)
+                OR
+                (mh.side = 'dire' AND m.radiant_win = FALSE)
+        ) / NULLIF(COUNT(*), 0),
+        2
+    ) AS winrate
 FROM match_heroes mh
 JOIN matches m
     ON m.match_id = mh.match_id
@@ -105,6 +120,7 @@ JOIN heroes h
     ON h.hero_id = mh.hero_id
 GROUP BY
     DATE(m.start_time),
+    h.hero_id,
     h.localized_name,
     CASE
         WHEN m.duration < 1800 THEN 'До 30 минут'

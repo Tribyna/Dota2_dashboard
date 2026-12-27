@@ -72,27 +72,6 @@ services:
       marts:
         condition: service_completed_successfully
 
-  metabase_setup:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: dota_metabase_setup
-    restart: "no"
-    command: ["python", "src/setup_metabase.py"]
-    env_file:
-      - .env
-    environment:
-      METABASE_URL: http://metabase:3000
-      METABASE_POSTGRES_HOST: postgres
-      METABASE_ENV_FILE: /app/.env
-    volumes:
-      - ./.env:/app/.env
-    depends_on:
-      marts:
-        condition: service_completed_successfully
-      metabase:
-        condition: service_started
-
 volumes:
   postgres_data:
     name: dota2_dashboard_postgres_data

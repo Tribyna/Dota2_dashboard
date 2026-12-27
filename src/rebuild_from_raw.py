@@ -1,16 +1,31 @@
 
 import os
 import argparse
-from datetime import datetime, timezone
 
 import psycopg
+
+from datetime import datetime, timezone
 from dotenv import load_dotenv
+
 
 load_dotenv()
 
 
 def get_connection():
     """Подключение к PostgreSQL."""
+
+    required = (
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD"
+    )
+
+    missing = [name for name in required if not os.getenv(name)]
+
+    if missing:
+        raise RuntimeError(
+            "Не заданы переменные окружения: " + ", ".join(missing)
+        )
 
     return psycopg.connect(
         host=os.getenv("POSTGRES_HOST", "localhost"),
@@ -22,7 +37,7 @@ def get_connection():
 
 
 def collect_raw_data(conn):
-    """Чтение и подготовка данных из RAW."""
+    """Чтение справочника и матчей из RAW."""
 
     raw_rows = conn.execute(
         """
@@ -39,33 +54,52 @@ def collect_raw_data(conn):
 
         if endpoint == "/heroes" and isinstance(data, list):
             for hero in data:
-                if (
-                    isinstance(hero, dict)
-                    and isinstance(hero.get("id"), int)
-                    and isinstance(hero.get("localized_name"), str)
-                ):
-                    heroes[hero["id"]] = hero["localized_name"]
+                if not isinstance(hero, dict):
+                    continue
 
-        elif endpoint == "/explorer" and isinstance(data, dict):
+                hero_id = hero.get("id")
+                name = hero.get("localized_name")
+
+                if isinstance(hero_id, int) and isinstance(name, str):
+                    heroes[hero_id] = name
+
+        elif endpoint == "/publicMatches":
+            if not isinstance(data, list):
+                continue
+
+            rows = data
+
+        elif endpoint == "/explorer":
+            if not isinstance(data, dict):
+                continue
+
             response = data.get("response", {})
 
             if isinstance(response, dict):
                 if response.get("err"):
                     continue
                 rows = response.get("rows", [])
+
             elif isinstance(response, list):
                 rows = response
+
             else:
                 rows = []
 
-            if not isinstance(rows, list):
+        else:
+            continue
+
+        if not isinstance(rows, list):
+            continue
+
+        for match in rows:
+            if not isinstance(match, dict):
                 continue
 
-            for match in rows:
-                if isinstance(match, dict) and isinstance(
-                    match.get("match_id"), int
-                ):
-                    matches[match["match_id"]] = match
+            match_id = match.get("match_id")
+
+            if isinstance(match_id, int):
+                matches[match_id] = match
 
     return heroes, matches
 
@@ -85,6 +119,9 @@ def is_valid_match(match, hero_ids):
     if not all(field in match for field in required_fields):
         return False
 
+    if not isinstance(match["match_id"], int):
+        return False
+
     if not isinstance(match["start_time"], int):
         return False
 
@@ -92,6 +129,9 @@ def is_valid_match(match, hero_ids):
         return False
 
     if not isinstance(match["radiant_win"], bool):
+        return False
+
+    if match.get("lobby_type") != 7 or match.get("game_mode") != 22:
         return False
 
     radiant = match["radiant_team"]
@@ -116,20 +156,101 @@ def is_valid_match(match, hero_ids):
     return True
 
 
+def save_hero(conn, hero_id, name):
+    """Добавление или обновление героя."""
+
+    conn.execute(
+        """
+        INSERT INTO heroes (hero_id, localized_name)
+        VALUES (%s, %s)
+        ON CONFLICT (hero_id)
+        DO UPDATE SET localized_name = EXCLUDED.localized_name
+        """,
+        (hero_id, name)
+    )
+
+
+def save_match(conn, match):
+    """Добавление или обновление матча и его героев."""
+
+    match_id = match["match_id"]
+
+    start_time = datetime.fromtimestamp(
+        match["start_time"],
+        tz=timezone.utc
+    ).replace(tzinfo=None)
+
+    conn.execute(
+        """
+        INSERT INTO matches (
+            match_id,
+            start_time,
+            duration,
+            radiant_win,
+            avg_rank_tier
+        )
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (match_id)
+        DO UPDATE SET
+            start_time = EXCLUDED.start_time,
+            duration = EXCLUDED.duration,
+            radiant_win = EXCLUDED.radiant_win,
+            avg_rank_tier = EXCLUDED.avg_rank_tier
+        """,
+        (
+            match_id,
+            start_time,
+            match["duration"],
+            match["radiant_win"],
+            match.get("avg_rank_tier")
+        )
+    )
+
+    conn.execute(
+        "DELETE FROM match_heroes WHERE match_id = %s",
+        (match_id,)
+    )
+
+    for hero_id in match["radiant_team"]:
+        conn.execute(
+            """
+            INSERT INTO match_heroes (match_id, hero_id, side)
+            VALUES (%s, %s, 'radiant')
+            """,
+            (match_id, hero_id)
+        )
+
+    for hero_id in match["dire_team"]:
+        conn.execute(
+            """
+            INSERT INTO match_heroes (match_id, hero_id, side)
+            VALUES (%s, %s, 'dire')
+            """,
+            (match_id, hero_id)
+        )
+
+
 def rebuild(replace=False):
+    """Восстановление нормализованных таблиц из RAW."""
 
     with get_connection() as conn:
-
         heroes, matches = collect_raw_data(conn)
 
         if not heroes:
             raise RuntimeError(
-                "В RAW не найдены данные о героях. "
-                "Сначала загрузите /heroes."
+                "В RAW не найден справочник героев. "
+                "Невозможно восстановить таблицы."
+            )
+
+        if not matches:
+            raise RuntimeError(
+                "В RAW не найдены матчи. "
+                "Сначала выполните загрузку данных."
             )
 
         if replace:
             print("Очистка нормализованных таблиц...")
+
             conn.execute(
                 """
                 TRUNCATE TABLE
@@ -139,116 +260,56 @@ def rebuild(replace=False):
                 """
             )
 
-        # Восстановление справочника героев.
         for hero_id, name in heroes.items():
-            conn.execute(
-                """
-                INSERT INTO heroes (hero_id, localized_name)
-                VALUES (%s, %s)
-                ON CONFLICT (hero_id)
-                DO UPDATE SET
-                    localized_name = EXCLUDED.localized_name
-                """,
-                (hero_id, name)
-            )
+            save_hero(conn, hero_id, name)
+
+        hero_ids = set(heroes)
 
         restored_matches = 0
         skipped_matches = 0
 
-        # Восстановление матчей.
         for match in matches.values():
 
-            if not is_valid_match(match, set(heroes)):
+            if not is_valid_match(match, hero_ids):
                 skipped_matches += 1
                 continue
 
-            match_id = match["match_id"]
-
-            start_time = datetime.fromtimestamp(
-                match["start_time"],
-                tz=timezone.utc
-            ).replace(tzinfo=None)
-
-            conn.execute(
-                """
-                INSERT INTO matches (
-                    match_id,
-                    start_time,
-                    duration,
-                    radiant_win,
-                    avg_rank_tier
-                )
-                VALUES (%s, %s, %s, %s, %s)
-                ON CONFLICT (match_id)
-                DO UPDATE SET
-                    start_time = EXCLUDED.start_time,
-                    duration = EXCLUDED.duration,
-                    radiant_win = EXCLUDED.radiant_win,
-                    avg_rank_tier = EXCLUDED.avg_rank_tier
-                """,
-                (
-                    match_id,
-                    start_time,
-                    match["duration"],
-                    match["radiant_win"],
-                    match.get("avg_rank_tier")
-                )
-            )
-
-            # Удаляем старые связи этого матча.
-            conn.execute(
-                "DELETE FROM match_heroes WHERE match_id = %s",
-                (match_id,)
-            )
-
-            # Восстанавливаем героев Radiant.
-            for hero_id in match["radiant_team"]:
-                conn.execute(
-                    """
-                    INSERT INTO match_heroes (match_id, hero_id, side)
-                    VALUES (%s, %s, 'radiant')
-                    """,
-                    (match_id, hero_id)
-                )
-
-            # Восстанавливаем героев Dire.
-            for hero_id in match["dire_team"]:
-                conn.execute(
-                    """
-                    INSERT INTO match_heroes (match_id, hero_id, side)
-                    VALUES (%s, %s, 'dire')
-                    """,
-                    (match_id, hero_id)
-                )
-
+            save_match(conn, match)
             restored_matches += 1
 
+        heroes_count = conn.execute(
+            "SELECT COUNT(*) FROM heroes"
+        ).fetchone()[0]
+
+        matches_count = conn.execute(
+            "SELECT COUNT(*) FROM matches"
+        ).fetchone()[0]
+
+        match_heroes_count = conn.execute(
+            "SELECT COUNT(*) FROM match_heroes"
+        ).fetchone()[0]
+
         print("\nВосстановление завершено.")
-        print(f"Героев в RAW: {len(heroes)}")
-        print(f"Уникальных матчей в RAW: {len(matches)}")
-        print(f"Восстановлено матчей: {restored_matches}")
+        print(f"Героев найдено в RAW: {len(heroes)}")
+        print(f"Уникальных матчей найдено в RAW: {len(matches)}")
+        print(f"Обработано матчей: {restored_matches}")
         print(f"Пропущено матчей: {skipped_matches}")
 
-        print("\nТекущее состояние таблиц:")
-
-        for table in ("heroes", "matches", "match_heroes"):
-            count = conn.execute(
-                f"SELECT COUNT(*) FROM {table}"
-            ).fetchone()[0]
-
-            print(f"{table}: {count}")
+        print("\nТекущее состояние базы:")
+        print(f"heroes: {heroes_count}")
+        print(f"matches: {matches_count}")
+        print(f"match_heroes: {match_heroes_count}")
 
 
 if __name__ == "__main__":
-
     parser = argparse.ArgumentParser(
-        description="Восстановление базы из RAW-данных"
+        description="Восстановление PostgreSQL из RAW"
     )
 
     parser.add_argument(
         "--replace",
         action="store_true",
-        help="Полностью очистить нормализованные таблицы перед восстановлением"
+        help="Очистить нормализованные таблицы перед восстановлением"
     )
 
     args = parser.parse_args()
